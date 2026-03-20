@@ -367,47 +367,57 @@ def score_palette(lch_colors: np.ndarray) -> dict:
 # Per-color explanation generation
 # ---------------------------------------------------------------------------
 
-def _generate_explanation(orig_lch: np.ndarray, corr_lch: np.ndarray,
-                          all_orig_lch: np.ndarray, idx: int) -> str:
-    """Generate a short, human-readable explanation for why a color was adjusted."""
+def _delta_e_label(de: float) -> str:
+    """Return a beginner-friendly label for the perceptual change size."""
+    if de < 1:
+        return "Almost identical"
+    elif de < 3:
+        return "Very small change"
+    elif de < 6:
+        return "Subtle improvement"
+    else:
+        return "Noticeable adjustment"
+
+
+def _generate_tags(orig_lch: np.ndarray, corr_lch: np.ndarray,
+                   all_orig_lch: np.ndarray, idx: int) -> list:
+    """Return a list of short, beginner-friendly tag strings explaining
+    why a color was adjusted."""
     dL = corr_lch[0] - orig_lch[0]
     dC = corr_lch[1] - orig_lch[1]
     dH = _hue_distance(orig_lch[2], corr_lch[2])
     de = delta_e(lch_to_lab(orig_lch), lch_to_lab(corr_lch))
 
-    # If essentially no change, say so
     if de < 0.5:
-        return "Color already balanced within palette"
+        return ["Already looks good"]
 
-    reasons = []
+    tags = []
 
-    # Chroma explanation (checked first — highest priority adjustment)
     if dC < -2:
-        reasons.append("Reduced saturation slightly for better balance")
+        tags.append("Softer color")
     elif dC > 2:
-        reasons.append("Saturation boosted slightly to match palette")
+        tags.append("Richer color")
 
-    # Lightness explanation
     if abs(dL) > 1.5:
         close = any(
             j != idx and abs(orig_lch[0] - other[0]) < 5
             for j, other in enumerate(all_orig_lch)
         )
         if close:
-            reasons.append("Lightness slightly adjusted to improve palette spacing")
-        elif dL > 0:
-            reasons.append("Lightened slightly for better contrast")
+            tags.append("Better spacing")
         else:
-            reasons.append("Darkened slightly for better contrast")
+            tags.append("Balanced brightness")
 
-    # Hue explanation (least aggressive)
     if dH > 1:
-        reasons.append("Small hue adjustment for better harmony")
+        tags.append("Matches other colors better")
 
-    if not reasons:
-        reasons.append("Minor refinement for cohesion")
+    if de < 1.5:
+        tags.append("Almost identical")
 
-    return ". ".join(reasons)
+    if not tags:
+        tags.append("Tiny refinement")
+
+    return tags
 
 
 # ---------------------------------------------------------------------------
@@ -471,15 +481,16 @@ def optimize_palette(
     results = []
     for i in range(n):
         de = delta_e(lch_to_lab(original_lch[i]), lch_to_lab(working[i]))
-        explanation = _generate_explanation(original_lch[i], working[i], original_lch, i)
+        tags = _generate_tags(original_lch[i], working[i], original_lch, i)
         results.append({
             "original_hex": hex_colors[i],
             "corrected_hex": lch_to_hex(working[i]),
             "original_lch": original_lch[i].tolist(),
             "corrected_lch": working[i].tolist(),
             "delta_e": round(de, 2),
+            "delta_e_label": _delta_e_label(de),
             "role": roles[i],
-            "explanation": explanation,
+            "tags": tags,
         })
 
     return results

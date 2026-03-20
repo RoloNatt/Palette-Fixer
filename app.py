@@ -3,9 +3,9 @@ app.py
 ------
 Color Palette Fixer -- Single-Page Palette Editor
 
-A design-tool-style workspace where users add colors as cards, edit them
-with pickers, assign roles, then click **Fix Palette** to analyze the
-full palette and see per-color correction suggestions.
+A beginner-friendly workspace where users add colors, click
+**Improve Colors**, and instantly see clean before/after suggestions
+with human-readable tags.
 
 Run with:
     streamlit run app.py
@@ -26,6 +26,7 @@ from ui_components import (
     GLOBAL_CSS,
     color_card_html,
     suggestion_panel_html,
+    palette_strip_html,
     score_panel_html,
     export_hex_list,
     export_json,
@@ -41,7 +42,7 @@ st.set_page_config(
     page_title="Color Palette Fixer",
     page_icon="🎨",
     layout="wide",
-    initial_sidebar_state="expanded",
+    initial_sidebar_state="collapsed",
 )
 
 st.markdown(GLOBAL_CSS, unsafe_allow_html=True)
@@ -128,42 +129,34 @@ def _sync_palette():
 _sync_palette()
 
 # ---------------------------------------------------------------------------
-# Sidebar -- Adjustment Controls
+# Sidebar -- Advanced Settings (hidden by default)
 # ---------------------------------------------------------------------------
 
 with st.sidebar:
-    st.markdown("### Adjustment Controls")
+    st.markdown("### Settings")
 
-    harmony_strength = st.slider(
-        "Harmony strength", 0.0, 1.0, 0.3, 0.05,
-        help="Tiny hue nudge toward harmony patterns. Kept very subtle.",
-    )
-    saturation_strength = st.slider(
-        "Saturation adjustment", 0.0, 1.0, 0.4, 0.05,
-        help="Soften overly vivid colors, boost washed-out ones.",
-    )
-    lightness_strength = st.slider(
-        "Lightness balancing", 0.0, 1.0, 0.4, 0.05,
-        help="Separate colors with similar lightness, nudge toward role targets.",
-    )
-    contrast_strength = st.slider(
-        "Contrast improvement", 0.0, 1.0, 0.3, 0.05,
-        help="Gently improve WCAG contrast between colors.",
-    )
-    max_delta_e = st.slider(
-        "Max Delta-E", 1.0, 12.0, 6.0, 0.5,
-        help="Max perceptual change per color (CIEDE2000). Colors exceeding this are kept as-is.",
-    )
-    min_contrast = st.slider(
-        "Min contrast ratio", 1.5, 7.0, 3.0, 0.5,
-        help="Target minimum WCAG contrast ratio.",
-    )
-
-    st.markdown("---")
-    st.caption("HEX -> RGB -> LAB -> LCH. Colors adjusted in perceptual space, bounded by Delta-E (CIEDE2000).")
+    with st.expander("Advanced Settings", expanded=False):
+        harmony_strength = st.slider(
+            "Harmony strength", 0.0, 1.0, 0.3, 0.05,
+        )
+        saturation_strength = st.slider(
+            "Saturation adjustment", 0.0, 1.0, 0.4, 0.05,
+        )
+        lightness_strength = st.slider(
+            "Lightness balancing", 0.0, 1.0, 0.4, 0.05,
+        )
+        contrast_strength = st.slider(
+            "Contrast improvement", 0.0, 1.0, 0.3, 0.05,
+        )
+        max_delta_e = st.slider(
+            "Max change per color", 1.0, 12.0, 6.0, 0.5,
+        )
+        min_contrast = st.slider(
+            "Min contrast ratio", 1.5, 7.0, 3.0, 0.5,
+        )
 
 # ---------------------------------------------------------------------------
-# Top bar: Brand Colors + Import / Clear / Add / Fix
+# Top bar: Brand Colors + Import / Clear / Add / Improve
 # ---------------------------------------------------------------------------
 
 top_left, top_right = st.columns([3, 2])
@@ -191,7 +184,7 @@ with top_right:
         palette = st.session_state.palette
         can_fix = len(palette) >= 3
         fix_clicked = st.button(
-            "Fix Palette",
+            "Improve Colors",
             use_container_width=True,
             type="primary",
             disabled=not can_fix,
@@ -270,7 +263,7 @@ if add_clicked:
     _invalidate_analysis()
     st.rerun()
 
-# --- Handle Fix Palette ---
+# --- Handle Improve Colors ---
 if fix_clicked and can_fix:
     hex_list = [c["hex"] for c in palette]
     role_list = [c["role"] for c in palette]
@@ -291,6 +284,46 @@ if fix_clicked and can_fix:
 palette = st.session_state.palette
 analysis_done = st.session_state.analysis_complete
 suggestions = st.session_state.suggestions
+
+# ---------------------------------------------------------------------------
+# Before vs After palette preview (only after analysis)
+# ---------------------------------------------------------------------------
+
+if analysis_done and suggestions:
+    st.markdown("---")
+    st.markdown("### Before vs After")
+
+    ba_left, ba_arrow, ba_right = st.columns([5, 1, 5])
+    with ba_left:
+        st.caption("Before")
+        st.markdown(
+            palette_strip_html([s["original_hex"] for s in suggestions]),
+            unsafe_allow_html=True,
+        )
+    with ba_arrow:
+        st.markdown(
+            '<div style="display:flex;align-items:center;justify-content:center;'
+            'height:80px;color:#94a3b8;font-size:24px;">&#8594;</div>',
+            unsafe_allow_html=True,
+        )
+    with ba_right:
+        st.caption("After")
+        st.markdown(
+            palette_strip_html([s["corrected_hex"] for s in suggestions]),
+            unsafe_allow_html=True,
+        )
+
+    # --- Apply All Suggestions button ---
+    any_changed = any(
+        s["original_hex"].upper() != s["corrected_hex"].upper()
+        for s in suggestions
+    )
+    if any_changed:
+        if st.button("Apply All Suggestions", type="primary", use_container_width=True):
+            for i, s in enumerate(suggestions):
+                st.session_state.palette[i]["hex"] = s["corrected_hex"]
+            st.session_state.analysis_complete = False
+            st.rerun()
 
 # ---------------------------------------------------------------------------
 # Palette cards row
@@ -358,20 +391,28 @@ for i in range(n):
                     original_hex=sug["original_hex"],
                     corrected_hex=sug["corrected_hex"],
                     delta_e_val=sug["delta_e"],
-                    explanation=sug["explanation"],
+                    delta_e_label=sug["delta_e_label"],
+                    tags=sug["tags"],
                 ),
                 unsafe_allow_html=True,
             )
-            # Apply suggestion button
+
+            # Apply single suggestion (does NOT clear other suggestions)
             if sug["original_hex"].upper() != sug["corrected_hex"].upper():
                 if st.button(
-                    f"Apply suggestion",
+                    "Apply suggestion",
                     key=f"apply_{i}",
                     use_container_width=True,
                 ):
                     st.session_state.palette[i]["hex"] = sug["corrected_hex"]
-                    _invalidate_analysis()
                     st.rerun()
+
+            # Expandable technical details
+            with st.expander("Show details", expanded=False):
+                st.markdown(f"**Original:** `{sug['original_hex']}`")
+                st.markdown(f"**Suggested:** `{sug['corrected_hex']}`")
+                st.markdown(f"**Delta-E:** `{sug['delta_e']:.2f}`")
+                st.markdown(f"**Role:** `{sug['role']}`")
 
 # ---------------------------------------------------------------------------
 # Prompt message (before analysis)
@@ -382,11 +423,11 @@ if not analysis_done:
     if len(palette) < 3:
         st.info(
             "Add at least **3 colors** to analyze palette harmony. "
-            "Then click **Fix Palette** to generate suggestions."
+            "Then click **Improve Colors** to generate suggestions."
         )
     else:
         st.info(
-            "Select or edit your colors above, then click **Fix Palette** "
+            "Select or edit your colors above, then click **Improve Colors** "
             "to analyze the full palette and generate suggestions."
         )
 
@@ -425,7 +466,6 @@ def _render_contrast_table(hex_colors: list):
     cn = len(hex_colors)
     rgbs = [hex_to_rgb(h) for h in hex_colors]
     html = '<table style="border-collapse:separate;border-spacing:3px;width:100%;font-family:monospace;font-size:12px;">'
-    # Header
     html += "<tr><td></td>"
     for hc in hex_colors:
         tc = text_color_for(hc)
@@ -466,46 +506,42 @@ def _render_contrast_table(hex_colors: list):
 
 
 if analysis_done and suggestions:
-    st.markdown("---")
-    st.markdown("### Contrast Matrix")
-
-    cm_c1, cm_c2 = st.columns(2)
-    with cm_c1:
-        st.caption("Current palette")
-        _render_contrast_table([c["hex"] for c in palette])
-    with cm_c2:
-        st.caption("After applying all suggestions")
-        _render_contrast_table([s["corrected_hex"] for s in suggestions])
+    with st.expander("Contrast Matrix", expanded=False):
+        cm_c1, cm_c2 = st.columns(2)
+        with cm_c1:
+            st.caption("Current palette")
+            _render_contrast_table([c["hex"] for c in palette])
+        with cm_c2:
+            st.caption("After applying all suggestions")
+            _render_contrast_table([s["corrected_hex"] for s in suggestions])
 
 # ---------------------------------------------------------------------------
 # Export (only after analysis)
 # ---------------------------------------------------------------------------
 
 if analysis_done and suggestions:
-    st.markdown("---")
-    st.markdown("### Export Palette")
+    with st.expander("Export Palette", expanded=False):
+        corrected_hex_list = [s["corrected_hex"] for s in suggestions]
+        current_hex_list = [c["hex"] for c in palette]
 
-    corrected_hex_list = [s["corrected_hex"] for s in suggestions]
-    current_hex_list = [c["hex"] for c in palette]
+        exp_which = st.radio(
+            "Export which palette?",
+            ["Current (as-is)", "Suggested (after fix)"],
+            horizontal=True,
+            label_visibility="collapsed",
+        )
+        export_colors = current_hex_list if "Current" in exp_which else corrected_hex_list
 
-    exp_which = st.radio(
-        "Export which palette?",
-        ["Current (as-is)", "Suggested (after fix)"],
-        horizontal=True,
-        label_visibility="collapsed",
-    )
-    export_colors = current_hex_list if "Current" in exp_which else corrected_hex_list
-
-    ec1, ec2, ec3, ec4 = st.columns(4)
-    with ec1:
-        st.markdown("**HEX**")
-        st.code(export_hex_list(export_colors), language="text")
-    with ec2:
-        st.markdown("**JSON**")
-        st.code(export_json(export_colors), language="json")
-    with ec3:
-        st.markdown("**CSS Variables**")
-        st.code(export_css_variables(export_colors), language="css")
-    with ec4:
-        st.markdown("**Tailwind Config**")
-        st.code(export_tailwind_config(export_colors), language="javascript")
+        ec1, ec2, ec3, ec4 = st.columns(4)
+        with ec1:
+            st.markdown("**HEX**")
+            st.code(export_hex_list(export_colors), language="text")
+        with ec2:
+            st.markdown("**JSON**")
+            st.code(export_json(export_colors), language="json")
+        with ec3:
+            st.markdown("**CSS Variables**")
+            st.code(export_css_variables(export_colors), language="css")
+        with ec4:
+            st.markdown("**Tailwind Config**")
+            st.code(export_tailwind_config(export_colors), language="javascript")
